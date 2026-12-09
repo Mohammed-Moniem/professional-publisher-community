@@ -2,7 +2,7 @@
 // Run from a reviewed clone: node scripts/setup.mjs [setup|upgrade|rollback|uninstall].
 import { spawn, execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { readFile, writeFile, mkdir, realpath } from 'node:fs/promises';
+import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join, resolve } from 'node:path';
@@ -24,11 +24,11 @@ async function ask(prompt, fallback) {
   try { return (await rl.question(prompt)).trim() || fallback; } finally { rl.close(); }
 }
 async function npm(argv) {
+  // POSIX: run the npm on PATH as a program. It can be a wrapper script or a version-manager shim rather than npm-cli.js, so it must not be handed to node.
+  if (process.platform !== 'win32') return run('npm', argv);
+  // Windows: npm is npm.cmd, which cannot be spawned without a shell, so run its CLI script with this node.
   let cli = process.env.npm_execpath;
-  if (!cli || !existsSync(cli)) {
-    const executable = process.platform === 'win32' ? (await exec('where.exe', ['npm'])).stdout.trim().split(/\r?\n/)[0] : (await exec('which', ['npm'])).stdout.trim();
-    cli = process.platform === 'win32' ? join(dirname(executable), 'node_modules/npm/bin/npm-cli.js') : await realpath(executable);
-  }
+  if (!cli || !existsSync(cli)) cli = join(dirname((await exec('where.exe', ['npm'])).stdout.trim().split(/\r?\n/)[0]), 'node_modules/npm/bin/npm-cli.js');
   await run(process.execPath, [cli, ...argv]);
 }
 async function register(client, remove = false) {
