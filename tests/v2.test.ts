@@ -10,7 +10,7 @@ import {
   access,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { delimiter, isAbsolute, join, resolve } from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { chromium } from "playwright";
@@ -417,6 +417,106 @@ test("one-command packaged configuration setup restores portable manifest and ma
     await readFile(join(root, ".mcp.json"), "utf8"),
     "portable fixture",
   );
+});
+test(
+  "source setup runs the npm on PATH as a program, so wrapper scripts and shims work",
+  { skip: process.platform === "win32" },
+  async (t) => {
+    const f = await fixture(t),
+      root = join(f.root, "source"),
+      bin = join(f.root, "wrapper-bin"),
+      calls = join(f.root, "npm-calls.log");
+    await mkdir(join(root, "scripts"), { recursive: true });
+    await mkdir(join(root, "node_modules/playwright"), { recursive: true });
+    await mkdir(bin);
+    await cp(resolve("scripts/setup.mjs"), join(root, "scripts/setup.mjs"));
+    // A shell wrapper, as package-manager guards and version managers install:
+    // a valid program, but not JavaScript that node could load.
+    await writeFile(
+      join(bin, "npm"),
+      '#!/bin/sh\nprintf \'%s\\n\' "$*" >> "$NPM_CALLS"\n',
+      { mode: 0o755 },
+    );
+    await writeFile(join(root, "node_modules/playwright/cli.js"), "");
+    await writeFile(
+      join(root, "scripts/launch.mjs"),
+      "console.log('synthetic doctor');",
+    );
+    await writeFile(join(root, "scripts/install.mjs"), "");
+    await writeFile(join(root, ".mcp.json"), "portable fixture");
+    const { stdout } = await promisify(execFile)(
+      process.execPath,
+      [
+        join(root, "scripts/setup.mjs"),
+        "setup",
+        "--client",
+        "config",
+        "--yes",
+        "--skip-connect",
+      ],
+      {
+        cwd: root,
+        env: {
+          ...process.env,
+          PATH: bin + delimiter + process.env.PATH,
+          NPM_CALLS: calls,
+        },
+      },
+    );
+    assert.match(stdout, /Software setup complete/);
+    assert.equal(
+      await readFile(calls, "utf8"),
+      "ci --ignore-scripts\nrun build\n",
+    );
+  },
+);
+test("setup leaves the Claude plugin manifest pointing at generated absolute paths", async (t) => {
+  const f = await fixture(t),
+    root = join(f.root, "bundle");
+  await mkdir(join(root, "scripts"), { recursive: true });
+  await mkdir(join(root, "runtime"));
+  await mkdir(join(root, ".claude-plugin"));
+  for (const file of [
+    "scripts/setup.mjs",
+    "scripts/install.mjs",
+    ".claude-plugin/plugin.json",
+    ".mcp.json",
+  ])
+    await cp(resolve(file), join(root, file));
+  await writeFile(
+    join(root, "runtime", process.platform === "win32" ? "node.exe" : "node"),
+    "fixture",
+  );
+  await writeFile(
+    join(root, "scripts/launch.mjs"),
+    "console.log('synthetic doctor');",
+  );
+  const portable = await readFile(join(root, ".mcp.json"), "utf8");
+  await promisify(execFile)(
+    process.execPath,
+    [
+      join(root, "scripts/setup.mjs"),
+      "setup",
+      "--client",
+      "config",
+      "--yes",
+      "--skip-connect",
+    ],
+    { cwd: root },
+  );
+  assert.equal(await readFile(join(root, ".mcp.json"), "utf8"), portable);
+  // Claude Code reads the plugin from this directory on every start and does
+  // not resolve relative paths against it. The file its manifest names must
+  // therefore still hold absolute paths once setup has restored .mcp.json.
+  const manifest = JSON.parse(
+    await readFile(join(root, ".claude-plugin/plugin.json"), "utf8"),
+  );
+  const server = JSON.parse(
+    await readFile(join(root, manifest.mcpServers), "utf8"),
+  ).mcpServers["professional-publisher-community"];
+  assert.ok(isAbsolute(server.command));
+  assert.ok(isAbsolute(server.args[0]));
+  assert.match(server.args[0], /scripts[\\/]launch\.mjs$/);
 });
 test("browser review edits an immutable draft, blocks unsaved publication, and saves manual voice preferences", async (t) => {
   const f = await fixture(t);

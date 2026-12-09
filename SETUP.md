@@ -41,6 +41,8 @@ From the prepared directory, open Claude Code and run:
 
 Restart the session. For a temporary local development install, use `claude --plugin-dir /absolute/path/to/professional-publisher-community`.
 
+Claude Code reads the plugin from this directory each time it starts and launches the server from the generated `client-config/mcp.json`. Complete step 1 before installing, and repeat it after moving the directory or upgrading Node.
+
 ### Claude Desktop
 
 Install the `.mcpb` asset matching your platform and architecture through Desktop’s extension settings. The manifest launches the bundled Node runtime. These are unsigned community bundles; installation is subject to the client’s extension policy.
